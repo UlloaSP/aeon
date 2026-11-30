@@ -826,23 +826,23 @@ fn rows(
         Section::Appearance => vec![
             Row {
                 title: "Theme",
-                description: "Colors for the terminal, sidebar, and launcher.".into(),
+                description: "Colors for the terminal, sidebar, and launcher. System follows \
+                              Windows' dark or light mode."
+                    .into(),
                 control: Control::Choice {
                     index: themes::PRESETS
                         .iter()
                         .position(|p| p.id == config.colors.theme)
-                        .unwrap_or(0),
-                    options: themes::PRESETS
-                        .iter()
-                        .map(|p| Choice {
-                            label: p.name.to_owned(),
-                            changes: vec![change(
-                                "colors",
-                                "theme",
-                                Some(Value::Str(p.id.to_owned())),
-                            )],
-                        })
-                        .collect(),
+                        .map_or(0, |i| i + 1),
+                    options: std::iter::once(Choice {
+                        label: "System".to_owned(),
+                        changes: vec![change("colors", "theme", None)],
+                    })
+                    .chain(themes::PRESETS.iter().map(|p| Choice {
+                        label: p.name.to_owned(),
+                        changes: vec![change("colors", "theme", Some(Value::Str(p.id.to_owned())))],
+                    }))
+                    .collect(),
                 },
             },
             Row {
@@ -1014,6 +1014,17 @@ fn rows(
                     },
                 },
                 Row {
+                    title: "Swap screens",
+                    description: "Moves every window to the other screen, and theirs to this \
+                                  one, at once."
+                        .into(),
+                    control: Control::Hotkey {
+                        value: config.launcher.swap_screens.clone(),
+                        table: "launcher",
+                        key: "swap_screens",
+                    },
+                },
+                Row {
                     title: "Web search",
                     description: "Where queries that are not a command or app go.".into(),
                     control: Control::Choice { options, index },
@@ -1131,6 +1142,7 @@ fn shortcut_names(config: &Config) -> Vec<(&'static str, String)> {
         ("palette", k.palette.clone()),
         ("hotkey", config.launcher.hotkey.clone()),
         ("dropdown", config.launcher.dropdown.clone()),
+        ("swap_screens", config.launcher.swap_screens.clone()),
     ]
 }
 

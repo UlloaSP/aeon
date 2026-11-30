@@ -94,6 +94,8 @@ pub struct Launcher {
     pub hotkey: String,
     /// Global hotkey for the drop-down terminal; empty turns it off.
     pub dropdown: String,
+    /// Global hotkey that swaps what the screens show; empty turns it off.
+    pub swap_screens: String,
     /// Web search for queries that are not a command or an app. `{query}`
     /// marks where the words go; empty turns web search off.
     pub search_url: String,
@@ -107,6 +109,7 @@ impl Default for Launcher {
         Self {
             hotkey: "Ctrl+Alt+Space".to_owned(),
             dropdown: "Ctrl+Alt+`".to_owned(),
+            swap_screens: "Ctrl+Alt+X".to_owned(),
             search_url: "https://www.google.com/search?q={query}".to_owned(),
             start_with_windows: true,
         }
@@ -247,6 +250,8 @@ impl Default for Window {
 #[serde(default, deny_unknown_fields)]
 pub struct Colors {
     /// Built-in theme the colors start from; see [`themes::PRESETS`].
+    /// [`themes::SYSTEM`] follows Windows: Aeon when apps are dark, Aeon
+    /// Light when they are light.
     #[serde(deserialize_with = "theme_id")]
     pub theme: String,
     /// Each set color overrides the theme's.
@@ -265,7 +270,7 @@ pub struct Colors {
 impl Default for Colors {
     fn default() -> Self {
         Self {
-            theme: "aeon".to_owned(),
+            theme: themes::SYSTEM.to_owned(),
             foreground: None,
             background: None,
             cursor: None,
@@ -278,10 +283,12 @@ impl Default for Colors {
 
 fn theme_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let id = String::deserialize(deserializer)?;
-    if themes::preset(&id).is_some() {
+    if id == themes::SYSTEM || themes::preset(&id).is_some() {
         return Ok(id);
     }
-    let known: Vec<&str> = themes::PRESETS.iter().map(|p| p.id).collect();
+    let known: Vec<&str> = std::iter::once(themes::SYSTEM)
+        .chain(themes::PRESETS.iter().map(|p| p.id))
+        .collect();
     Err(de::Error::custom(format!(
         "unknown theme {id:?}, expected one of: {}",
         known.join(", ")
@@ -299,8 +306,20 @@ pub struct Resolved {
 }
 
 impl Colors {
-    pub fn resolve(&self) -> Resolved {
-        let preset = themes::preset(&self.theme).unwrap_or(&themes::PRESETS[0]);
+    /// Whether the colors follow Windows' dark or light mode.
+    pub fn follows_system(&self) -> bool {
+        self.theme == themes::SYSTEM
+    }
+
+    /// The colors, with `light` saying whether Windows is in light mode
+    /// (used only when the theme follows it).
+    pub fn resolve(&self, light: bool) -> Resolved {
+        let id = match self.theme.as_str() {
+            themes::SYSTEM if light => "aeon-light",
+            themes::SYSTEM => "aeon",
+            id => id,
+        };
+        let preset = themes::preset(id).unwrap_or(&themes::PRESETS[0]);
         let mut ansi = preset.ansi;
         for (offset, palette) in [(0, &self.normal), (8, &self.bright)] {
             for (i, color) in palette.entries().into_iter().enumerate() {
@@ -321,11 +340,6 @@ impl Colors {
                 .unwrap_or_else(|| background.mix(foreground, 0.05)),
             ansi,
         }
-    }
-
-    /// The 16 ANSI colors with the user's overrides applied.
-    pub fn ansi(&self) -> [Rgb; 16] {
-        self.resolve().ansi
     }
 }
 
@@ -471,10 +485,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.font.size, 14.0);
-        assert_eq!(config.colors.resolve().background, Rgb::new(0, 0, 0));
+        assert_eq!(config.colors.resolve(false).background, Rgb::new(0, 0, 0));
         assert_eq!(
-            config.colors.resolve().foreground,
-            Colors::default().resolve().foreground
+            config.colors.resolve(false).foreground,
+            Colors::default().resolve(false).foreground
         );
         assert_eq!(config.window, Window::default());
     }
@@ -506,7 +520,7 @@ mod tests {
 red = \"#ff0000\"",
         )
         .unwrap();
-        let ansi = config.colors.ansi();
+        let ansi = config.colors.resolve(false).ansi;
         assert_eq!(ansi[9], Rgb::new(0xff, 0, 0));
         assert_eq!(ansi[1], themes::PRESETS[0].ansi[1]);
         assert_eq!(ansi[10], themes::PRESETS[0].ansi[10]);
@@ -526,11 +540,26 @@ program = \"cmd.exe\"",
     #[test]
     fn themes_resolve_with_overrides() {
         let config = Config::parse("[colors]\ntheme = \"dracula\"\ncursor = \"#ff0000\"").unwrap();
-        let colors = config.colors.resolve();
+        let colors = config.colors.resolve(false);
         assert_eq!(colors.background, Rgb::new(0x28, 0x2a, 0x36));
         assert_eq!(colors.cursor, Rgb::new(0xff, 0, 0));
         // The bar is derived from the theme when not set.
         assert_ne!(colors.bar_background, colors.background);
+    }
+
+    #[test]
+    fn the_system_theme_follows_windows() {
+        let colors = Colors::default();
+        assert!(colors.follows_system());
+        let preset = |id| themes::preset(id).expect("built in").background;
+        assert_eq!(colors.resolve(false).background, preset("aeon"));
+        assert_eq!(colors.resolve(true).background, preset("aeon-light"));
+        let pinned = Config::parse("[colors]\ntheme = \"dracula\"")
+            .unwrap()
+            .colors;
+        assert!(!pinned.follows_system());
+        assert_eq!(pinned.resolve(true).background, preset("dracula"));
+        assert!(Config::parse("[colors]\ntheme = \"system\"").is_ok());
     }
 
     #[test]
@@ -547,7 +576,7 @@ program = \"cmd.exe\"",
     #[test]
     fn aeon_bar_matches_the_brand() {
         assert_eq!(
-            Colors::default().resolve().bar_background,
+            Colors::default().resolve(false).bar_background,
             Rgb::new(0x17, 0x18, 0x1c)
         );
     }

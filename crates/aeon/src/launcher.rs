@@ -46,6 +46,8 @@ pub enum Event {
     Hotkey,
     /// The drop-down terminal's hotkey.
     Dropdown,
+    /// The hotkey that swaps what the screens show.
+    SwapScreens,
     /// The installed apps, from a background load.
     Catalog {
         apps: Vec<App>,
@@ -90,6 +92,7 @@ struct Resident {
     /// Holds the global hotkey; replaced when settings change it.
     hotkey_listener: Option<sys::HotkeyListener>,
     dropdown_listener: Option<sys::HotkeyListener>,
+    swap_listener: Option<sys::HotkeyListener>,
     config: Config,
     colors: Palette,
     hotkey: Result<Hotkey, String>,
@@ -155,6 +158,7 @@ impl Resident {
             tray: None,
             hotkey_listener: None,
             dropdown_listener: None,
+            swap_listener: None,
             colors: Palette::new(&Theme::new(&config.colors)),
             config,
             hotkey,
@@ -254,27 +258,47 @@ impl Resident {
         self.register_dropdown();
     }
 
-    /// (Re)registers the drop-down terminal's hotkey, unless it is off. A
-    /// failure is said the next time the launcher opens.
+    /// (Re)registers the drop-down terminal's and the screen swap's hotkeys,
+    /// unless they are off. A failure is said the next time the launcher
+    /// opens.
     fn register_dropdown(&mut self) {
         self.dropdown_listener = None;
-        let keys = self.config.launcher.dropdown.trim();
-        if keys.is_empty() {
-            return;
-        }
-        let proxy = self.proxy.clone();
-        let registered = keys
-            .parse::<Hotkey>()
-            .map_err(|e| format!("Invalid [launcher] dropdown: {e}"))
-            .and_then(|hotkey| {
-                sys::listen(hotkey, move || {
-                    let _ = proxy.send_event(Event::Dropdown);
-                })
-            });
-        match registered {
-            Ok(listener) => self.dropdown_listener = Some(listener),
+        self.swap_listener = None;
+        let launcher = &self.config.launcher;
+        let dropdown = self.listen(&launcher.dropdown, "dropdown", || Event::Dropdown);
+        let swap = self.listen(&launcher.swap_screens, "swap_screens", || {
+            Event::SwapScreens
+        });
+        match dropdown {
+            Ok(listener) => self.dropdown_listener = listener,
             Err(e) => self.error = Some(format!("Drop-down terminal: {e}")),
         }
+        match swap {
+            Ok(listener) => self.swap_listener = listener,
+            Err(e) => self.error = Some(format!("Swap screens: {e}")),
+        }
+    }
+
+    /// Listens for `keys` (`[launcher] key`), sending `event` on each press;
+    /// `None` when the keys are empty, which turns the hotkey off.
+    fn listen(
+        &self,
+        keys: &str,
+        key: &str,
+        event: fn() -> Event,
+    ) -> Result<Option<sys::HotkeyListener>, String> {
+        let keys = keys.trim();
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        let proxy = self.proxy.clone();
+        let hotkey = keys
+            .parse::<Hotkey>()
+            .map_err(|e| format!("Invalid [launcher] {key}: {e}"))?;
+        sys::listen(hotkey, move || {
+            let _ = proxy.send_event(event());
+        })
+        .map(Some)
     }
 
     /// Shows the drop-down terminal across the top of the monitor under the
@@ -320,7 +344,8 @@ impl Resident {
             automatic: config.updates.check,
         });
         let hotkey_changed = hotkey != self.hotkey;
-        let dropdown_changed = config.launcher.dropdown != self.config.launcher.dropdown;
+        let dropdown_changed = config.launcher.dropdown != self.config.launcher.dropdown
+            || config.launcher.swap_screens != self.config.launcher.swap_screens;
         self.config = config;
         self.hotkey = hotkey;
         if hotkey_changed {
@@ -466,6 +491,10 @@ impl Resident {
             Action::NewSession(profile) => open_profile(profile, &home),
             // The global palette lists no sessions or tasks.
             Action::GoToSession(_) | Action::RunTask(_) => Ok(()),
+            Action::SwapScreens => {
+                swap_screens();
+                Ok(())
+            }
             Action::SetTheme(theme) => {
                 let light = match theme {
                     WindowsTheme::Toggle => !sys::light_theme().unwrap_or(false),
@@ -700,6 +729,7 @@ impl ApplicationHandler<Event> for Resident {
         match event {
             Event::Hotkey => self.toggle(),
             Event::Dropdown => self.toggle_dropdown(),
+            Event::SwapScreens => swap_screens(),
             Event::Tray(TrayCommand::OpenLauncher) => {
                 if self.view.as_ref().and_then(|v| v.window.is_visible()) != Some(true) {
                     self.toggle();
@@ -770,6 +800,13 @@ impl ApplicationHandler<Event> for Resident {
             // that ends the resident. Escape and focus loss only hide it.
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => self.hide(),
+            // Windows switched between dark and light mode.
+            WindowEvent::ThemeChanged(_) if self.config.colors.follows_system() => {
+                self.colors = Palette::new(&Theme::new(&self.config.colors));
+                if let Some(view) = &self.view {
+                    view.window.request_redraw();
+                }
+            }
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::KeyboardInput { event, .. } => self.key(&event),
             WindowEvent::CursorMoved { position, .. } => self.cursor = position,
@@ -791,4 +828,10 @@ impl ApplicationHandler<Event> for Resident {
             _ => {}
         }
     }
+}
+
+/// Swaps what the screens show, off the UI thread: moving maximized windows
+/// waits on their programs.
+pub fn swap_screens() {
+    std::thread::spawn(sys::swap_screens);
 }

@@ -3,6 +3,9 @@
 
 use crate::Rgb;
 
+/// What `[colors] theme` says to follow Windows' dark or light mode.
+pub const SYSTEM: &str = "system";
+
 pub struct Preset {
     /// What `[colors] theme` says.
     pub id: &'static str,
