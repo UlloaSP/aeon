@@ -1041,3 +1041,262 @@ mod tray {
 }
 
 pub use tray::{Tray, show as show_tray};
+
+/// One screen: its monitor handle and its area without the taskbar.
+struct Screen {
+    monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+    work: crate::screens::Rect,
+    primary: bool,
+}
+
+/// The screens, left to right.
+fn screens() -> Vec<Screen> {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+
+    unsafe extern "system" fn add(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        list: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        // SAFETY: MONITORINFO is plain data, for which all zeroes is valid.
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        // SAFETY: `list` is the Vec that `screens` passed below, alive for the
+        // whole enumeration; `info` has its size set as the call requires.
+        unsafe {
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                (*(list as *mut Vec<Screen>)).push(Screen {
+                    monitor,
+                    work: rect(info.rcWork),
+                    primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+                });
+            }
+        }
+        1
+    }
+
+    let mut list: Vec<Screen> = Vec::new();
+    // SAFETY: the callback only runs during the call, while `list` is alive.
+    unsafe {
+        EnumDisplayMonitors(
+            null_mut(),
+            null(),
+            Some(add),
+            &mut list as *mut Vec<Screen> as LPARAM,
+        );
+    }
+    list.sort_by_key(|s| (s.work.left, s.work.top));
+    list
+}
+
+fn rect(r: windows_sys::Win32::Foundation::RECT) -> crate::screens::Rect {
+    crate::screens::Rect {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+fn win_rect(r: crate::screens::Rect) -> windows_sys::Win32::Foundation::RECT {
+    windows_sys::Win32::Foundation::RECT {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+/// The windows a person would call open: visible top-level windows that are
+/// not tool windows, not cloaked (hidden apps, other virtual desktops), and
+/// not the desktop or the taskbar. Front first.
+fn open_windows() -> Vec<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, WS_EX_APPWINDOW,
+        WS_EX_TOOLWINDOW,
+    };
+
+    unsafe extern "system" fn add(hwnd: HWND, list: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `hwnd` comes from EnumWindows; `list` is the Vec
+        // `open_windows` passed, alive for the whole enumeration; the class
+        // buffer's length is what GetClassNameW is told.
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TOOLWINDOW != 0 && ex & WS_EX_APPWINDOW == 0 {
+                return 1;
+            }
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&mut cloaked as *mut u32).cast(),
+                size_of::<u32>() as u32,
+            );
+            if cloaked != 0 {
+                return 1;
+            }
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+            let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+            if matches!(
+                class.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return 1;
+            }
+            (*(list as *mut Vec<HWND>)).push(hwnd);
+        }
+        1
+    }
+
+    let mut list: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only runs during the call, while `list` is alive.
+    unsafe { EnumWindows(Some(add), &mut list as *mut Vec<HWND> as LPARAM) };
+    list
+}
+
+/// Moves every open window to the next screen (with two screens, they swap),
+/// keeping its place and size relative to the screen: maximized windows stay
+/// maximized and minimized ones restore on their new screen. Windows of
+/// programs running as administrator cannot be moved from here and stay.
+/// Returns how many windows moved. Call it off the UI thread: maximized and
+/// minimized windows are moved with a call that waits on their program.
+pub fn swap_screens() -> usize {
+    use crate::screens::{Rect, map, next};
+    use windows_sys::Win32::Graphics::Gdi::{
+        MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, GetWindowRect, HWND_TOP, IsHungAppWindow, IsIconic, IsZoomed,
+        SW_SHOWMAXIMIZED, SW_SHOWMINNOACTIVE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowPlacement, WINDOWPLACEMENT,
+    };
+
+    let screens = screens();
+    if screens.len() < 2 {
+        return 0;
+    }
+    // A window's restore position is in workspace coordinates: relative to
+    // the primary screen's area without the taskbar.
+    let (dx, dy) = screens
+        .iter()
+        .find(|s| s.primary)
+        .map_or((0, 0), |s| (s.work.left, s.work.top));
+    let shift = |r: Rect, dx: i32, dy: i32| Rect {
+        left: r.left + dx,
+        top: r.top + dy,
+        right: r.right + dx,
+        bottom: r.bottom + dy,
+    };
+
+    let windows = open_windows();
+    // SAFETY: no preconditions.
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut moved = Vec::new();
+    let mut raised = false;
+    for &hwnd in &windows {
+        // SAFETY: every call takes a window handle EnumWindows gave, which a
+        // window closing meanwhile only makes fail. WINDOWPLACEMENT and RECT
+        // are plain data, for which all zeroes is valid, and `placement` has
+        // its length set as GetWindowPlacement requires.
+        unsafe {
+            if IsHungAppWindow(hwnd) != 0 {
+                continue;
+            }
+            let mut placement: WINDOWPLACEMENT = std::mem::zeroed();
+            placement.length = size_of::<WINDOWPLACEMENT>() as u32;
+            if GetWindowPlacement(hwnd, &mut placement) == 0 {
+                continue;
+            }
+            let iconic = IsIconic(hwnd) != 0;
+            let zoomed = IsZoomed(hwnd) != 0;
+            let normal = shift(rect(placement.rcNormalPosition), dx, dy);
+            let monitor = if iconic {
+                MonitorFromRect(&win_rect(normal), MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            };
+            let Some(i) = screens.iter().position(|s| s.monitor == monitor) else {
+                continue;
+            };
+            let (from, to) = (screens[i].work, screens[next(screens.len(), i)].work);
+            let ok = if iconic || zoomed {
+                // A maximized window stays where it is when only its restore
+                // position changes: move its frame to the new screen first,
+                // so that maximizing again keeps it there.
+                let mut r = std::mem::zeroed();
+                if zoomed && GetWindowRect(hwnd, &mut r) != 0 {
+                    let r = map(rect(r), from, to);
+                    SetWindowPos(
+                        hwnd,
+                        null_mut(),
+                        r.left,
+                        r.top,
+                        r.width(),
+                        r.height(),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                placement.rcNormalPosition = win_rect(shift(map(normal, from, to), -dx, -dy));
+                placement.showCmd = if iconic {
+                    SW_SHOWMINNOACTIVE as u32
+                } else {
+                    SW_SHOWMAXIMIZED as u32
+                };
+                raised |= zoomed;
+                SetWindowPlacement(hwnd, &placement) != 0
+            } else {
+                let mut r = std::mem::zeroed();
+                if GetWindowRect(hwnd, &mut r) == 0 {
+                    continue;
+                }
+                let r = map(rect(r), from, to);
+                // Asynchronous: every window moves at once, and a slow
+                // program cannot hold the others up.
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.width(),
+                    r.height(),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                ) != 0
+            };
+            if ok {
+                moved.push(hwnd);
+            }
+        }
+    }
+    // Maximizing a window activates it and brings it forward: stack the
+    // windows as they were, back to front, and give the focus back.
+    if raised {
+        for &hwnd in moved.iter().rev() {
+            // SAFETY: as above.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+        // SAFETY: a stale handle only makes the call fail.
+        unsafe { SetForegroundWindow(foreground) };
+    }
+    moved.len()
+}

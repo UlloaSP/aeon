@@ -24,7 +24,7 @@ It works with PowerShell 7, Windows PowerShell, cmd, WSL, Git Bash, and anything
 - **Native to Windows.** ConPTY, per-monitor DPI, x64 and arm64, and an MSI installer that puts `aeon` on your PATH.
 - **A launcher on Ctrl+Alt+Space.** From anywhere, open any app by name, run a command, search the web, switch Windows between light and dark, or do quick math. Your history comes with you.
 - **Every shell at a glance.** The sidebar lists your sessions by repository and shell (`aeon`, PowerShell; `WSL · kali-linux`), with what each is doing and the servers it started (`:5173`). A header above the terminal shows the shell, folder, git branch, and pending changes. No prompt framework needed.
-- **Full color.** 16, 256, and 24-bit color, with Aeon's own theme or yours.
+- **Full color.** 16, 256, and 24-bit color, with Aeon's own theme, dark or light as Windows is, or yours.
 - **No account, no telemetry.** It is a terminal.
 - **Open.** MIT licensed. If you don't like something, fork it.
 
@@ -124,7 +124,8 @@ Aeon starts with Windows and waits in the background, using about 8 MB. Press **
 - Type part of an app's name, such as `disc` for Discord or `vsc` for Visual Studio Code, and press **Enter** to open it. Every app in the Start menu is there, Store apps included, and the ones you open most rise to the top.
 - Type anything that is not a command or an app, and the first result searches the web for it in your default browser. Start with `?` to always search.
 - Type `new`, `wsl`, or `ssh` to open a terminal with another shell, distro, or host.
-- Type `theme` to switch Windows between light and dark, or `theme dark` and `theme light` to pick one (`tema oscuro` and `tema claro` work too).
+- Type `theme` to switch Windows between light and dark, or `theme dark` and `theme light` to pick one (`tema oscuro` and `tema claro` work too). Aeon follows unless you picked a theme of its own.
+- Type `swap` (or `intercambiar pantallas`) to swap what your screens show, as **Ctrl+Alt+X** does from anywhere.
 - Type math, such as `5*3-2` or `sqrt(2)`, and the result appears as you type. **Enter** copies it.
 - The list shows what you ran from the launcher, then your PowerShell history in Aeon, filtered as you type. **Up** and **Down** pick one, and **Tab** puts it in the box to edit.
 
@@ -135,6 +136,10 @@ To stop it from starting with Windows, turn off **Start with Windows** in Settin
 ### The drop-down terminal
 
 Press **Ctrl+Alt+`** anywhere and a terminal drops down across the top of the screen you are on. Press it again, or click elsewhere, and it gets out of the way with its sessions still running; it comes back as you left it. The background launcher handles this key, so it needs **Start with Windows** (or an Aeon running in the background). Change the key in Settings > Launcher, or set `dropdown = ""` to turn it off.
+
+### Swapping screens
+
+Press **Ctrl+Alt+X** anywhere and every window on one screen moves to the other, and theirs to this one, all at once. Each keeps its place and size on its new screen, even between screens of different sizes; maximized windows stay maximized and minimized ones come back on their new screen. With three or more screens, each screen's windows move to the next one to the right, and the last one's to the first. Windows of programs running as administrator stay where they are. Like the drop-down terminal, this needs the background launcher. Change the key in Settings > Launcher, or set `swap_screens = ""` to turn it off.
 
 ### Your shell inside Aeon
 
@@ -168,6 +173,7 @@ restore = true                # reopen the last window's sessions
 [launcher]
 hotkey = "Ctrl+Alt+Space"     # Ctrl, Alt, Shift, Win + a letter, digit, F1-F24, Space, or `
 dropdown = "Ctrl+Alt+`"       # the drop-down terminal; empty turns it off
+swap_screens = "Ctrl+Alt+X"   # swap what the screens show; empty turns it off
 search_url = "https://www.google.com/search?q={query}"   # empty turns web search off
 start_with_windows = true
 
@@ -202,8 +208,9 @@ channel = "stable"            # or "nightly": daily builds, and stable releases 
 check = true                  # look for updates at sign-in and every 4 hours
 
 [colors]
-theme = "aeon"                # aeon, aeon-light, dracula, nord, gruvbox-dark, solarized-dark,
-                              # solarized-light, catppuccin-mocha, one-dark, tokyo-night
+theme = "system"              # system (Aeon or Aeon Light, as Windows is), aeon, aeon-light,
+                              # dracula, nord, gruvbox-dark, solarized-dark, solarized-light,
+                              # catppuccin-mocha, one-dark, tokyo-night
 cursor = "#ffb547"            # any color set here overrides the theme's:
                               # foreground, background, cursor, bar_background
 

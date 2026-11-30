@@ -23,8 +23,10 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Reads Windows' dark or light mode when the colors follow it.
     pub fn new(colors: &Colors) -> Self {
-        let colors = colors.resolve();
+        let light = colors.follows_system() && aeon_launcher::sys::light_theme().unwrap_or(false);
+        let colors = colors.resolve(light);
         Self {
             fg: colors.foreground.to_u32(),
             bg: colors.background.to_u32(),

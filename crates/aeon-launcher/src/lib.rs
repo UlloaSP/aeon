@@ -11,6 +11,7 @@ pub mod history;
 mod hotkey;
 pub mod icons;
 pub mod profiles;
+pub mod screens;
 #[cfg(windows)]
 pub mod sys;
 pub mod update;
@@ -90,6 +91,8 @@ impl Item {
 pub enum Builtin {
     /// Switch Windows between its light and dark theme.
     Theme(Theme),
+    /// Move every window to the other screen, and theirs to this one.
+    SwapScreens,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,12 +108,14 @@ impl Builtin {
             Builtin::Theme(Theme::Toggle) => "Switch between light and dark theme",
             Builtin::Theme(Theme::Dark) => "Dark theme",
             Builtin::Theme(Theme::Light) => "Light theme",
+            Builtin::SwapScreens => "Swap what the screens show",
         }
     }
 }
 
-/// `theme`, `theme dark`, `theme light`, and their Spanish names, matched by
-/// prefix so `the` already offers them; `te` is still too many other words.
+/// `theme`, `theme dark`, `theme light`, `swap screens`, and their Spanish
+/// names, matched by prefix so `the` already offers the themes; `te` is still
+/// too many other words.
 fn builtins(query: &str) -> Vec<Builtin> {
     let lower = query.to_lowercase();
     let mut words = lower.split_whitespace();
@@ -118,7 +123,14 @@ fn builtins(query: &str) -> Vec<Builtin> {
         return Vec::new();
     };
     let prefix_of = |word: &str, names: &[&str]| names.iter().any(|n| n.starts_with(word));
-    if first.chars().count() < 3 || !prefix_of(first, &["theme", "tema"]) {
+    if first.chars().count() < 3 {
+        return Vec::new();
+    }
+    let screens = ["swap", "screens", "monitors", "intercambiar", "pantallas"];
+    if prefix_of(first, &screens) && words.clone().all(|w| prefix_of(w, &screens)) {
+        return vec![Builtin::SwapScreens];
+    }
+    if !prefix_of(first, &["theme", "tema"]) {
         return Vec::new();
     }
     match (words.next(), words.next()) {
@@ -191,6 +203,8 @@ pub enum Action {
     OpenApp(String),
     /// Change the Windows theme.
     SetTheme(Theme),
+    /// Move every window to the other screen.
+    SwapScreens,
     /// Open a web page in the default browser.
     OpenUrl(String),
     GoToSession(usize),
@@ -330,6 +344,7 @@ impl Launcher {
             Item::Run(command) | Item::History(command) => Action::Run(command.clone()),
             Item::App(app) => Action::OpenApp(app.id.clone()),
             Item::Builtin(Builtin::Theme(theme)) => Action::SetTheme(*theme),
+            Item::Builtin(Builtin::SwapScreens) => Action::SwapScreens,
             Item::Search { query, .. } => {
                 Action::OpenUrl(search_url(&self.sources.search_url, query))
             }
@@ -726,6 +741,25 @@ mod tests {
         }
         let mut l = launcher(&[]);
         l.insert("t");
+        assert!(!l.items().iter().any(|i| matches!(i, Item::Builtin(_))));
+    }
+
+    #[test]
+    fn swap_screens_answers_in_english_or_spanish() {
+        for query in [
+            "swap",
+            "swap screens",
+            "screens",
+            "intercambiar pantallas",
+            "pant",
+        ] {
+            let mut l = launcher(&[]);
+            l.insert(query);
+            assert_eq!(l.items()[0], Item::Builtin(Builtin::SwapScreens), "{query}");
+            assert_eq!(l.choose(false), Some(Action::SwapScreens), "{query}");
+        }
+        let mut l = launcher(&[]);
+        l.insert("swap files");
         assert!(!l.items().iter().any(|i| matches!(i, Item::Builtin(_))));
     }
 

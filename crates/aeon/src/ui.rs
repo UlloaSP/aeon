@@ -301,6 +301,7 @@ pub mod icon {
     pub const HISTORY: char = '\u{E81C}';
     pub const GLOBE: char = '\u{E774}';
     pub const COPY: char = '\u{E8C8}';
+    pub const SWAP: char = '\u{E8AB}';
 }
 
 /// Blends a run's ClearType coverage into the frame, channel by channel.

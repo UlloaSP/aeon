@@ -407,7 +407,7 @@ impl App {
         let mut attributes = Window::default_attributes()
             .with_title(title)
             .with_window_icon(Icon::from_resource(1, None).ok())
-            .with_theme(Some(window_theme(&self.theme)))
+            .with_theme(self.window_theme())
             .with_inner_size(inner);
         if self.dropdown {
             // Across the top of the monitor under the mouse; the resident
@@ -2594,6 +2594,24 @@ impl App {
         }
     }
 
+    /// Takes the theme again from the config, and from Windows when it follows
+    /// Windows' dark or light mode.
+    fn refresh_theme(&mut self) {
+        self.theme = Theme::new(&self.config.colors);
+        self.palette = Palette::new(&self.theme);
+        if let Some(view) = &self.view {
+            view.window.set_theme(self.window_theme());
+            crate::sys::tint_caption(hwnd(&view.window), &self.palette);
+        }
+        self.request_redraw();
+    }
+
+    /// The title bar's mode: Windows' own when the colors follow it (so the
+    /// window hears when it changes), otherwise the one that suits the theme.
+    fn window_theme(&self) -> Option<winit::window::Theme> {
+        (!self.config.colors.follows_system()).then(|| window_theme(&self.theme))
+    }
+
     /// Writes `changes` to config.toml and applies the new config: theme and
     /// font now, the shell for sessions opened from now on, and the launcher
     /// through the resident.
@@ -2607,13 +2625,8 @@ impl App {
             let px = points_to_px(config.font.size + self.zoom, view.window.scale_factor());
             view.atlas = Atlas::new(Rc::new(font), px, config.font.line_height);
         }
-        self.theme = Theme::new(&config.colors);
-        self.palette = Palette::new(&self.theme);
-        if let Some(view) = &self.view {
-            view.window.set_theme(Some(window_theme(&self.theme)));
-            crate::sys::tint_caption(hwnd(&view.window), &self.palette);
-        }
         self.config = config;
+        self.refresh_theme();
         self.resize();
         aeon_launcher::sys::notify_settings_changed();
         Ok(())
@@ -2948,6 +2961,10 @@ impl App {
                     Err("no browser opened it".into())
                 }
             }
+            Action::SwapScreens => {
+                crate::launcher::swap_screens();
+                Ok(())
+            }
             Action::SetTheme(theme) => {
                 let light = match theme {
                     aeon_launcher::Theme::Toggle => !sys::light_theme().unwrap_or(false),
@@ -3157,6 +3174,9 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::ThemeChanged(_) if self.config.colors.follows_system() => {
+                self.refresh_theme();
+            }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 // The drop-down terminal gets out of the way, as its hotkey
