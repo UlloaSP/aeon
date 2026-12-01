@@ -93,6 +93,8 @@ pub enum Builtin {
     Theme(Theme),
     /// Move every window to the other screen, and theirs to this one.
     SwapScreens,
+    /// Mute the speakers (`true`) or unmute them.
+    Mute(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,13 +111,15 @@ impl Builtin {
             Builtin::Theme(Theme::Dark) => "Dark theme",
             Builtin::Theme(Theme::Light) => "Light theme",
             Builtin::SwapScreens => "Swap what the screens show",
+            Builtin::Mute(true) => "Mute the sound",
+            Builtin::Mute(false) => "Unmute the sound",
         }
     }
 }
 
-/// `theme`, `theme dark`, `theme light`, `swap screens`, and their Spanish
-/// names, matched by prefix so `the` already offers the themes; `te` is still
-/// too many other words.
+/// `theme`, `theme dark`, `theme light`, `swap screens`, `mute`, `unmute`,
+/// and their Spanish names, matched by prefix so `the` already offers the
+/// themes; `te` is still too many other words.
 fn builtins(query: &str) -> Vec<Builtin> {
     let lower = query.to_lowercase();
     let mut words = lower.split_whitespace();
@@ -129,6 +133,15 @@ fn builtins(query: &str) -> Vec<Builtin> {
     let screens = ["swap", "screens", "monitors", "intercambiar", "pantallas"];
     if prefix_of(first, &screens) && words.clone().all(|w| prefix_of(w, &screens)) {
         return vec![Builtin::SwapScreens];
+    }
+    let rest: Vec<&str> = words.clone().collect();
+    match (first, rest.as_slice()) {
+        (w, []) if prefix_of(w, &["mute", "silenciar", "silencio"]) => {
+            return vec![Builtin::Mute(true)];
+        }
+        (w, []) if prefix_of(w, &["unmute", "sonido"]) => return vec![Builtin::Mute(false)],
+        ("quitar", [w]) if prefix_of(w, &["silencio"]) => return vec![Builtin::Mute(false)],
+        _ => {}
     }
     if !prefix_of(first, &["theme", "tema"]) {
         return Vec::new();
@@ -205,6 +218,8 @@ pub enum Action {
     SetTheme(Theme),
     /// Move every window to the other screen.
     SwapScreens,
+    /// Mute the speakers (`true`) or unmute them.
+    SetMuted(bool),
     /// Open a web page in the default browser.
     OpenUrl(String),
     GoToSession(usize),
@@ -345,6 +360,7 @@ impl Launcher {
             Item::App(app) => Action::OpenApp(app.id.clone()),
             Item::Builtin(Builtin::Theme(theme)) => Action::SetTheme(*theme),
             Item::Builtin(Builtin::SwapScreens) => Action::SwapScreens,
+            Item::Builtin(Builtin::Mute(muted)) => Action::SetMuted(*muted),
             Item::Search { query, .. } => {
                 Action::OpenUrl(search_url(&self.sources.search_url, query))
             }
@@ -760,6 +776,26 @@ mod tests {
         }
         let mut l = launcher(&[]);
         l.insert("swap files");
+        assert!(!l.items().iter().any(|i| matches!(i, Item::Builtin(_))));
+    }
+
+    #[test]
+    fn mute_and_unmute_in_english_or_spanish() {
+        for (query, muted) in [
+            ("mute", true),
+            ("mut", true),
+            ("silenciar", true),
+            ("unmute", false),
+            ("sonido", false),
+            ("quitar silencio", false),
+        ] {
+            let mut l = launcher(&[]);
+            l.insert(query);
+            assert_eq!(l.items()[0], Item::Builtin(Builtin::Mute(muted)), "{query}");
+            assert_eq!(l.choose(false), Some(Action::SetMuted(muted)), "{query}");
+        }
+        let mut l = launcher(&[]);
+        l.insert("mu");
         assert!(!l.items().iter().any(|i| matches!(i, Item::Builtin(_))));
     }
 

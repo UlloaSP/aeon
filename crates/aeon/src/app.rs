@@ -2965,6 +2965,10 @@ impl App {
                 crate::launcher::swap_screens();
                 Ok(())
             }
+            Action::SetMuted(muted) => {
+                crate::launcher::set_muted(*muted);
+                Ok(())
+            }
             Action::SetTheme(theme) => {
                 let light = match theme {
                     aeon_launcher::Theme::Toggle => !sys::light_theme().unwrap_or(false),

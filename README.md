@@ -126,6 +126,7 @@ Aeon starts with Windows and waits in the background, using about 8 MB. Press **
 - Type `new`, `wsl`, or `ssh` to open a terminal with another shell, distro, or host.
 - Type `theme` to switch Windows between light and dark, or `theme dark` and `theme light` to pick one (`tema oscuro` and `tema claro` work too). Aeon follows unless you picked a theme of its own.
 - Type `swap` (or `intercambiar pantallas`) to swap what your screens show, as **Ctrl+Alt+X** does from anywhere.
+- Type `mute` (or `silenciar`) to mute your speakers, and `unmute` (or `sonido`) to bring the sound back at the volume it had.
 - Type math, such as `5*3-2` or `sqrt(2)`, and the result appears as you type. **Enter** copies it.
 - The list shows what you ran from the launcher, then your PowerShell history in Aeon, filtered as you type. **Up** and **Down** pick one, and **Tab** puts it in the box to edit.
 
