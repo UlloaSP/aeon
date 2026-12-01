@@ -1300,3 +1300,131 @@ pub fn swap_screens() -> usize {
     }
     moved.len()
 }
+
+/// The default speakers' volume control, through Core Audio. windows-sys has
+/// no COM wrappers, so the three interfaces' vtables are spelled out, up to
+/// the methods used.
+const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
+const IID_IMM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
+const IID_IAUDIO_ENDPOINT_VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
+
+#[repr(C)]
+struct DeviceEnumeratorVtbl {
+    query_interface: usize,
+    add_ref: usize,
+    release: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    enum_audio_endpoints: usize,
+    get_default_audio_endpoint: unsafe extern "system" fn(
+        this: *mut c_void,
+        flow: i32,
+        role: i32,
+        device: *mut *mut c_void,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct DeviceVtbl {
+    query_interface: usize,
+    add_ref: usize,
+    release: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    activate: unsafe extern "system" fn(
+        this: *mut c_void,
+        iid: *const GUID,
+        context: u32,
+        params: *const c_void,
+        out: *mut *mut c_void,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct EndpointVolumeVtbl {
+    query_interface: usize,
+    add_ref: usize,
+    release: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    register_control_change_notify: usize,
+    unregister_control_change_notify: usize,
+    get_channel_count: usize,
+    set_master_volume_level: usize,
+    set_master_volume_level_scalar: usize,
+    get_master_volume_level: usize,
+    get_master_volume_level_scalar: usize,
+    set_channel_volume_level: usize,
+    set_channel_volume_level_scalar: usize,
+    get_channel_volume_level: usize,
+    get_channel_volume_level_scalar: usize,
+    set_mute: unsafe extern "system" fn(
+        this: *mut c_void,
+        mute: windows_sys::core::BOOL,
+        context: *const GUID,
+    ) -> HRESULT,
+}
+
+/// Runs `f` on the default speakers' volume control, releasing everything
+/// after. `None` when there are no speakers. The calling thread must have
+/// called [`init_com`].
+fn with_endpoint_volume<T>(f: impl FnOnce(*mut c_void, &EndpointVolumeVtbl) -> T) -> Option<T> {
+    use windows_sys::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+    const RENDER: i32 = 0;
+    const MULTIMEDIA: i32 = 1;
+
+    let mut enumerator: *mut c_void = null_mut();
+    // SAFETY: the GUIDs are valid and `enumerator` receives the requested
+    // interface, released below.
+    let hr = unsafe {
+        CoCreateInstance(
+            &CLSID_MM_DEVICE_ENUMERATOR,
+            null_mut(),
+            CLSCTX_ALL,
+            &IID_IMM_DEVICE_ENUMERATOR,
+            &mut enumerator,
+        )
+    };
+    if hr < 0 || enumerator.is_null() {
+        return None;
+    }
+    // SAFETY: a COM object's first field points at its vtable, which for each
+    // interface here starts with the layout above. Every pointer is used only
+    // while its object is live and released once, after its last use.
+    unsafe {
+        let enumerator_vtbl = &**(enumerator as *mut *const DeviceEnumeratorVtbl);
+        let mut device: *mut c_void = null_mut();
+        let hr = (enumerator_vtbl.get_default_audio_endpoint)(
+            enumerator,
+            RENDER,
+            MULTIMEDIA,
+            &mut device,
+        );
+        (enumerator_vtbl.release)(enumerator);
+        if hr < 0 || device.is_null() {
+            return None;
+        }
+        let device_vtbl = &**(device as *mut *const DeviceVtbl);
+        let mut volume: *mut c_void = null_mut();
+        let hr = (device_vtbl.activate)(
+            device,
+            &IID_IAUDIO_ENDPOINT_VOLUME,
+            CLSCTX_ALL,
+            null(),
+            &mut volume,
+        );
+        (device_vtbl.release)(device);
+        if hr < 0 || volume.is_null() {
+            return None;
+        }
+        let volume_vtbl = &**(volume as *mut *const EndpointVolumeVtbl);
+        let out = f(volume, volume_vtbl);
+        (volume_vtbl.release)(volume);
+        Some(out)
+    }
+}
+
+/// Mutes or unmutes the default speakers, as the volume flyout does; the
+/// volume level is kept for unmuting. Returns whether it worked. Call it on a
+/// thread that called [`init_com`].
+pub fn set_muted(muted: bool) -> bool {
+    with_endpoint_volume(|volume, vtbl| {
+        // SAFETY: `volume` is live for the call; a null context is allowed.
+        unsafe { (vtbl.set_mute)(volume, i32::from(muted), null()) >= 0 }
+    })
+    .unwrap_or(false)
+}

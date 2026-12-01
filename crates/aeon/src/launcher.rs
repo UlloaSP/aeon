@@ -495,6 +495,10 @@ impl Resident {
                 swap_screens();
                 Ok(())
             }
+            Action::SetMuted(muted) => {
+                set_muted(*muted);
+                Ok(())
+            }
             Action::SetTheme(theme) => {
                 let light = match theme {
                     WindowsTheme::Toggle => !sys::light_theme().unwrap_or(false),
@@ -834,4 +838,12 @@ impl ApplicationHandler<Event> for Resident {
 /// waits on their programs.
 pub fn swap_screens() {
     std::thread::spawn(sys::swap_screens);
+}
+
+/// Mutes or unmutes the speakers, off the UI thread: Core Audio needs COM.
+pub fn set_muted(muted: bool) {
+    std::thread::spawn(move || {
+        sys::init_com();
+        sys::set_muted(muted)
+    });
 }

@@ -175,6 +175,8 @@ fn glyph(item: &Item, pal: &Palette) -> (char, u32) {
         },
         Item::App(_) => (icon::APPS, pal.blue),
         Item::Builtin(aeon_launcher::Builtin::SwapScreens) => (icon::SWAP, pal.cyan),
+        Item::Builtin(aeon_launcher::Builtin::Mute(true)) => (icon::SILENT, pal.cyan),
+        Item::Builtin(aeon_launcher::Builtin::Mute(false)) => (icon::VOLUME, pal.cyan),
         Item::Builtin(_) => (icon::COLOR, pal.magenta),
         Item::Run(_) => (icon::CHEVRON_RIGHT, pal.green),
         Item::History(_) => (icon::HISTORY, pal.label),
